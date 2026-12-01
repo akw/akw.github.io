@@ -1,6 +1,8 @@
 /* Service worker: web-push display + a small app-shell cache so the app (and proof screen) opens on a weak signal.
    Firestore data itself is cached by the Firestore SDK's offline persistence. */
 const CACHE = 'pickup-shell-v1';
+// The page is always revalidated with the server (GitHub Pages lets browsers reuse it for 10 minutes otherwise),
+// so a new deploy shows up on the next open. Assets have content hashes, so they can be cached forever.
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
@@ -17,7 +19,7 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     // Network first for the page, fall back to the cached shell when offline.
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(req, copy));
