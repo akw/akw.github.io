@@ -1,6 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#2a74b8"/>
-  <ellipse cx="256" cy="270" rx="176" ry="66" fill="#123a60" opacity=".45"/>
-  <ellipse cx="256" cy="246" rx="176" ry="66" fill="#f8fafc"/>
-  <ellipse cx="256" cy="246" rx="118" ry="40" fill="none" stroke="#2a74b8" stroke-width="14" opacity=".35"/>
+  <defs>
+    <!-- Background: the app blue, a touch lighter at the top. -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3584c9"/>
+      <stop offset="1" stop-color="#215f99"/>
+    </linearGradient>
+    <!-- The disc's top: lit from the upper left, shading to the far edge. -->
+    <radialGradient id="top" cx="0.36" cy="0.28" r="0.85">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#eef2f7"/>
+      <stop offset="1" stop-color="#c3cfdc"/>
+    </radialGradient>
+    <!-- The rim (the disc's thickness), darker underneath. -->
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b9c6d4"/>
+      <stop offset="1" stop-color="#7d8fa3"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9fb0c2" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#5f738a" stop-opacity=".55"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-60%" width="160%" height="220%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Shadow on the ground, below and to the right. -->
+  <ellipse cx="270" cy="336" rx="150" ry="40" fill="#0b2a47" opacity=".45" filter="url(#soft)"/>
+  <!-- The disc, tilted. -->
+  <g transform="rotate(-14 256 248)">
+    <ellipse cx="256" cy="266" rx="168" ry="62" fill="url(#rim)"/>
+    <ellipse cx="256" cy="246" rx="168" ry="62" fill="url(#top)"/>
+    <!-- Flight rings. -->
+    <ellipse cx="256" cy="246" rx="128" ry="44" fill="none" stroke="url(#ring)" stroke-width="7"/>
+    <ellipse cx="256" cy="246" rx="96" ry="32" fill="none" stroke="url(#ring)" stroke-width="4"/>
+    <!-- Shine along the near-left edge. -->
+    <path d="M118 222 C 150 196, 220 186, 290 188" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" opacity=".85"/>
+  </g>
 </svg>
