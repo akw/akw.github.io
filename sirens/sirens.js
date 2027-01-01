@@ -271,20 +271,6 @@
 
   // --- The sirens ----------------------------------------------------------
 
-  // Shared "horn loudspeaker" sound for the electronic sirens.
-  const speaker = {
-    drive: 2.5,
-    filters: [
-      { type: 'highpass', freq: 380, Q: 0.7 },
-      { type: 'peaking', freq: 1800, Q: 1.2, gain: 5 },
-      { type: 'lowpass', freq: 5000, Q: 0.8 },
-    ],
-    oscs: [
-      { type: 'square', gain: 0.35 },
-      { type: 'sawtooth', gain: 0.15 },
-    ],
-  };
-
   const SIRENS = [
     {
       name: 'Air raid',
@@ -343,17 +329,13 @@
     },
     {
       name: 'Police wail',
-      desc: 'Slow electronic sweep',
+      desc: 'Washington DC street recording',
       color: '#8b5cf6',
       flash: '1.1s',
-      ...speaker,
-      level: 0.35,
-      from: 650,
-      cycle(p, t) {
-        p.exp(1500, t + 2.3);
-        p.exp(650, t + 4.6);
-        return 4.6;
-      },
+      // Starts 5 s in; loops three ~5.3 s wail cycles, seamed mid-rise where the pitches match.
+      sample: { url: 'audio/police-wail.mp3', start: 5, loopStart: 7.2, loopEnd: 23.2228, fade: 0.25 },
+      level: 1,
+      attack: 0.15,
     },
     {
       name: 'British nee-naw',
