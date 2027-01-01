@@ -328,14 +328,14 @@
       level: 1,
     },
     {
-      name: 'Police wail',
-      desc: 'Washington DC street recording',
+      name: 'US police',
+      desc: 'Whelen wail, yelp and piercer',
       color: '#8b5cf6',
-      flash: '1.1s',
-      // Starts 5 s in; loops three ~5.3 s wail cycles, seamed mid-rise where the pitches match.
-      sample: { url: 'audio/police-wail.mp3', start: 5, loopStart: 7.2, loopEnd: 23.2228, fade: 0.25 },
+      flash: '0.5s',
+      // From 4 s: end of a wail, yelp, piercer, then a full wail. The falling wail at
+      // the end lines up with the one at the start, 9.208 s apart, so it loops there.
+      sample: { url: 'audio/whelen.mp3', start: 4, loopStart: 4.6, loopEnd: 13.8083, fade: 0.1 },
       level: 1,
-      attack: 0.15,
     },
     {
       name: 'British nee-naw',
