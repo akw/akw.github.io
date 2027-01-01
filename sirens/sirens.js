@@ -1,22 +1,21 @@
 'use strict';
 
 /*
- * Six sirens synthesised with the Web Audio API. No audio files.
+ * Six recorded sirens (public domain / CC0, credited in index.html).
  *
- * Each siren is a small spec: a set of oscillators (plus optional filtered
- * noise) whose frequencies all follow one "pitch" at fixed ratios, a filter
- * chain that shapes the timbre, and a `cycle(pitch, t)` function that
- * schedules one repeat of the pitch pattern starting at time t and returns
- * its length. A look-ahead timer keeps scheduling cycles while it plays.
+ * Each recording plays from `start` to `loopEnd`, then loops back to
+ * `loopStart` forever. The loop points were picked by pitch-tracking each
+ * recording so both ends sit at the same point in the siren's cycle, and the
+ * last `fade` seconds before `loopEnd` are crossfaded with the audio just
+ * before `loopStart`, so the jump back is seamless whatever the browser's
+ * MP3 decoder does with padding. Every loop is normalised to one loudness.
  */
 
 (() => {
-  const LOOKAHEAD = 1.5; // seconds of pitch automation scheduled ahead
-  const TICK_MS = 200;
+  const SAMPLE_RMS = 0.18; // loudness every recording is normalised to
 
   let ctx = null;
   let master = null;
-  let noiseBuffer = null;
   const volumeInput = document.getElementById('volume');
 
   function audio() {
@@ -37,10 +36,6 @@
       master = ctx.createGain();
       master.gain.value = volumeCurve(volumeInput.value);
       master.connect(comp).connect(ctx.destination);
-
-      noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-      const data = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     }
     if (ctx.state !== 'running') ctx.resume();
     return ctx;
@@ -63,119 +58,10 @@
     }
   }
 
-  // Drives several frequency params together, each at its own ratio.
-  class Pitch {
-    constructor(targets) { this.targets = targets; }
-    each(fn) { for (const [param, ratio] of this.targets) fn(param, ratio); }
-    set(v, t) { this.each((p, r) => p.setValueAtTime(v * r, t)); }
-    lin(v, t) { this.each((p, r) => p.linearRampToValueAtTime(v * r, t)); }
-    exp(v, t) { this.each((p, r) => p.exponentialRampToValueAtTime(v * r, t)); }
-    glide(v, t, tc) { this.each((p, r) => p.setTargetAtTime(v * r, t, tc)); }
-    hold(t) { this.each((p) => hold(p, t)); }
-  }
+  // --- Loading and looping -------------------------------------------------
 
-  function driveCurve(amount) {
-    const n = 1024;
-    const curve = new Float32Array(n);
-    const norm = Math.tanh(amount);
-    for (let i = 0; i < n; i++) {
-      const x = (i / (n - 1)) * 2 - 1;
-      curve[i] = Math.tanh(x * amount) / norm;
-    }
-    return curve;
-  }
-
-  function startVoice(spec) {
-    const ac = audio();
-    const t0 = ac.currentTime + 0.03;
-
-    const bus = ac.createGain();
-    let node = bus;
-    if (spec.drive) {
-      const ws = ac.createWaveShaper();
-      ws.curve = driveCurve(spec.drive);
-      ws.oversample = '2x';
-      node.connect(ws);
-      node = ws;
-    }
-    for (const f of spec.filters) {
-      const bq = ac.createBiquadFilter();
-      bq.type = f.type;
-      bq.frequency.value = f.freq;
-      bq.Q.value = f.Q ?? 0.707;
-      if (f.gain != null) bq.gain.value = f.gain;
-      node.connect(bq);
-      node = bq;
-    }
-    const out = ac.createGain();
-    out.gain.value = 0;
-    node.connect(out).connect(master);
-
-    const sources = [];
-    const targets = [];
-    for (const o of spec.oscs) {
-      const osc = ac.createOscillator();
-      osc.type = o.type;
-      const g = ac.createGain();
-      g.gain.value = o.gain;
-      osc.connect(g).connect(bus);
-      targets.push([osc.frequency, o.ratio ?? 1]);
-      sources.push(osc);
-    }
-    if (spec.noise) {
-      const src = ac.createBufferSource();
-      src.buffer = noiseBuffer;
-      src.loop = true;
-      const bp = ac.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.Q.value = spec.noise.Q;
-      const g = ac.createGain();
-      g.gain.value = spec.noise.gain;
-      src.connect(bp).connect(g).connect(bus);
-      targets.push([bp.frequency, spec.noise.ratio ?? 1]);
-      sources.push(src);
-    }
-
-    const pitch = new Pitch(targets);
-    pitch.set(spec.from, t0);
-    for (const s of sources) s.start(t0);
-
-    out.gain.setValueAtTime(0, t0);
-    out.gain.linearRampToValueAtTime(spec.level, t0 + (spec.attack ?? 0.03));
-
-    let next = t0;
-    const schedule = () => {
-      while (next < ac.currentTime + LOOKAHEAD) next += spec.cycle(pitch, next);
-    };
-    schedule();
-    const timer = setInterval(schedule, TICK_MS);
-
-    return {
-      stop() {
-        clearInterval(timer);
-        const t = ac.currentTime;
-        const release = spec.release ?? 0.05;
-        pitch.hold(t);
-        hold(out.gain, t);
-        if (spec.spinDown) pitch.glide(spec.from, t, release / 3); // mechanical rotor coasting to rest
-        out.gain.setTargetAtTime(0, t, release / 5);
-        const end = t + release + 0.05;
-        for (const s of sources) s.stop(end);
-        sources[0].onended = () => out.disconnect();
-      },
-    };
-  }
-
-  // --- Recorded sirens ----------------------------------------------------
-  //
-  // A recording plays from `start` to `loopEnd`, then loops back to
-  // `loopStart` forever. The last `fade` seconds before `loopEnd` are
-  // crossfaded with the audio just before `loopStart`, so the jump back is
-  // seamless whatever the browser's MP3 decoder does with padding.
-
-  const SAMPLE_RMS = 0.18; // loudness every recording is normalised to
   const downloads = new Map(); // url -> Promise<ArrayBuffer>
-  const loops = new Map(); // spec -> Promise<{ buffer, loopStart, loopEnd }>
+  const loops = new Map(); // spec -> Promise<{ buffer, gain, loopStart, loopEnd }>
 
   function download(url) {
     if (!downloads.has(url)) {
@@ -324,7 +210,7 @@
       desc: 'Civil-defence siren, St. Paul MN',
       color: '#f0a63a',
       flash: '1.2s',
-      // Recording winds up from rest, then three ~12 s waver cycles loop.
+      // Winds up from rest, then three ~12 s waver cycles loop.
       sample: { url: 'audio/air-raid.mp3', start: 2, loopStart: 14.5, loopEnd: 50.5173, fade: 1.5 },
       level: 1,
       attack: 0.05,
@@ -341,29 +227,16 @@
     },
     {
       name: 'US fire truck',
-      desc: 'Mechanical rotor wail',
+      desc: 'Sterling Model 30 mechanical siren',
       color: '#e5484d',
       flash: '0.9s',
-      oscs: [
-        { type: 'sawtooth', ratio: 1, gain: 0.45 },
-        { type: 'sawtooth', ratio: 0.5, gain: 0.22 }, // low growl
-        { type: 'triangle', ratio: 2, gain: 0.12 },
-      ],
-      noise: { ratio: 1.5, Q: 4, gain: 0.5 },
-      filters: [
-        { type: 'highpass', freq: 110 },
-        { type: 'lowpass', freq: 3200, Q: 0.6 },
-      ],
-      level: 0.5,
-      from: 60,
-      attack: 0.3,
+      // Spins up from rest to ~735 Hz, coasts down; at 437 Hz on the way down
+      // (11.22 s) it loops back to 437 Hz on the way up (0.75 s), like the
+      // driver re-pressing the siren pedal.
+      sample: { url: 'audio/fire-truck.mp3', start: 0, loopStart: 0.75, loopEnd: 11.22, fade: 0.08 },
+      level: 1,
       release: 3.5,
       spinDown: true,
-      cycle(p, t) {
-        p.glide(1250, t, 0.9);     // quick spin-up
-        p.glide(300, t + 3, 2.2);  // long coast down
-        return 8;
-      },
     },
     {
       name: 'Ambulance yelp',
@@ -386,26 +259,13 @@
     },
     {
       name: 'British nee-naw',
-      desc: 'Classic two-tone',
+      desc: 'British fire engine two-tone',
       color: '#2fbf71',
-      flash: '0.55s',
-      oscs: [
-        { type: 'square', gain: 0.25 },
-        { type: 'triangle', gain: 0.35 },
-      ],
-      drive: 2,
-      filters: [
-        { type: 'highpass', freq: 350 },
-        { type: 'peaking', freq: 2200, Q: 1, gain: 4 },
-        { type: 'lowpass', freq: 4500, Q: 0.7 },
-      ],
-      level: 0.4,
-      from: 920,
-      cycle(p, t) {
-        p.glide(920, t, 0.01);         // nee
-        p.glide(760, t + 0.55, 0.01);  // naw
-        return 1.1;
-      },
+      flash: '0.476s',
+      // Two notes (~471 / 421 Hz) swapping every 0.476 s; loops 14 whole cycles,
+      // seamed mid-way through a high note.
+      sample: { url: 'audio/nee-naw.mp3', start: 0, loopStart: 1, loopEnd: 14.3275, fade: 0.05 },
+      level: 1,
     },
   ];
 
@@ -435,20 +295,14 @@
       setState(i, 'off');
       return;
     }
-    const spec = SIRENS[i];
-    if (spec.sample) {
-      let v = null;
-      setState(i, 'loading');
-      v = startSample(
-        spec,
-        () => { if (playing.get(i) === v) setState(i, 'on'); },
-        () => { if (playing.get(i) === v) { playing.delete(i); setState(i, 'failed'); } },
-      );
-      playing.set(i, v);
-    } else {
-      playing.set(i, startVoice(spec));
-      setState(i, 'on');
-    }
+    let v = null;
+    setState(i, 'loading');
+    v = startSample(
+      SIRENS[i],
+      () => { if (playing.get(i) === v) setState(i, 'on'); },
+      () => { if (playing.get(i) === v) { playing.delete(i); setState(i, 'failed'); } },
+    );
+    playing.set(i, v);
   }
 
   function stopAll() {
@@ -481,7 +335,7 @@
 
   // Start downloading recordings now so the first tap plays without a wait.
   if (location.protocol !== 'file:') {
-    for (const s of SIRENS) if (s.sample) download(s.sample.url).catch(() => {});
+    for (const s of SIRENS) download(s.sample.url).catch(() => {});
   }
 
   document.addEventListener('keydown', (e) => {
