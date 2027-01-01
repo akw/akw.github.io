@@ -1,0 +1,18 @@
+{
+  "name": "Poker Trainer",
+  "short_name": "Poker",
+  "description": "Single-player NL Hold'em practice trainer with an AI villain roster and Claude coaching.",
+  "start_url": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b3d2e",
+  "theme_color": "#0b3d2e",
+  "icons": [
+    {
+      "src": "spade.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
