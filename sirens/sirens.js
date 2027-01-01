@@ -223,13 +223,59 @@
     return p;
   }
 
+  // Fallback player: a plain <audio> element, looped by jumping back to
+  // loopStart. Used when the page is opened from disk (file://), where
+  // browsers refuse fetch(), or if fetching/decoding fails for any reason.
+  // Seams are rougher and there is no loudness matching, but it plays.
+  function startElement(spec, onReady, onFail) {
+    const s = spec.sample;
+    const el = new Audio(`${s.url}#t=${s.start}`);
+    const setVolume = () => { el.volume = Math.min(1, volumeCurve(volumeInput.value)); };
+    setVolume();
+    volumeInput.addEventListener('input', setVolume);
+    let timer = null;
+    let stopped = false;
+    const cleanup = () => {
+      clearInterval(timer);
+      volumeInput.removeEventListener('input', setVolume);
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    };
+
+    el.play().then(() => {
+      if (stopped) return;
+      timer = setInterval(() => {
+        if (el.currentTime >= s.loopEnd || el.ended) {
+          el.currentTime = s.loopStart;
+          if (el.paused) el.play().catch(() => {});
+        }
+      }, 15);
+      onReady();
+    }).catch((err) => {
+      console.error(err);
+      cleanup();
+      if (!stopped) onFail();
+    });
+
+    return {
+      stop() {
+        stopped = true;
+        cleanup();
+      },
+    };
+  }
+
   function startSample(spec, onReady, onFail) {
+    if (location.protocol === 'file:') return startElement(spec, onReady, onFail);
+
     const ac = audio();
     const out = ac.createGain();
     out.gain.value = 0;
     out.connect(master);
     let src = null;
     let stopped = false;
+    let fallback = null;
 
     loadLoop(spec).then((loop) => {
       if (stopped) return;
@@ -247,12 +293,13 @@
     }).catch((err) => {
       console.error(err);
       out.disconnect();
-      if (!stopped) onFail();
+      if (!stopped) fallback = startElement(spec, onReady, onFail);
     });
 
     return {
       stop() {
         stopped = true;
+        if (fallback) { fallback.stop(); return; }
         if (!src) { out.disconnect(); return; }
         const t = ac.currentTime;
         const release = spec.release ?? 0.08;
@@ -433,7 +480,9 @@
   document.getElementById('stopAll').addEventListener('click', stopAll);
 
   // Start downloading recordings now so the first tap plays without a wait.
-  for (const s of SIRENS) if (s.sample) download(s.sample.url).catch(() => {});
+  if (location.protocol !== 'file:') {
+    for (const s of SIRENS) if (s.sample) download(s.sample.url).catch(() => {});
+  }
 
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.target === volumeInput) return;
