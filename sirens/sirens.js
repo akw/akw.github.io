@@ -166,6 +166,109 @@
     };
   }
 
+  // --- Recorded sirens ----------------------------------------------------
+  //
+  // A recording plays from `start` to `loopEnd`, then loops back to
+  // `loopStart` forever. The last `fade` seconds before `loopEnd` are
+  // crossfaded with the audio just before `loopStart`, so the jump back is
+  // seamless whatever the browser's MP3 decoder does with padding.
+
+  const SAMPLE_RMS = 0.18; // loudness every recording is normalised to
+  const downloads = new Map(); // url -> Promise<ArrayBuffer>
+  const loops = new Map(); // spec -> Promise<{ buffer, loopStart, loopEnd }>
+
+  function download(url) {
+    if (!downloads.has(url)) {
+      const p = fetch(url).then((r) => {
+        if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+        return r.arrayBuffer();
+      });
+      p.catch(() => downloads.delete(url)); // allow a retry on the next tap
+      downloads.set(url, p);
+    }
+    return downloads.get(url);
+  }
+
+  function loadLoop(spec) {
+    if (loops.has(spec)) return loops.get(spec);
+    const s = spec.sample;
+    const p = download(s.url)
+      // Callback form works on old Safari too; slice() because decoding detaches the buffer.
+      .then((ab) => new Promise((res, rej) => ctx.decodeAudioData(ab.slice(0), res, rej)))
+      .then((src) => {
+        const sr = src.sampleRate;
+        const i0 = Math.round(s.start * sr);
+        const ls = Math.round(s.loopStart * sr);
+        const le = Math.min(Math.round(s.loopEnd * sr), src.length);
+        const fade = Math.min(Math.round(s.fade * sr), ls - i0);
+        const buffer = ctx.createBuffer(src.numberOfChannels, le - i0, sr);
+        let sum = 0;
+        for (let c = 0; c < src.numberOfChannels; c++) {
+          const from = src.getChannelData(c);
+          const to = buffer.getChannelData(c);
+          to.set(from.subarray(i0, le));
+          for (let i = 0; i < fade; i++) {
+            const k = (i + 0.5) / fade; // equal-power crossfade
+            to[le - fade + i - i0] =
+              from[le - fade + i] * Math.cos(k * Math.PI / 2) +
+              from[ls - fade + i] * Math.sin(k * Math.PI / 2);
+          }
+          for (let i = ls - i0; i < to.length; i++) sum += to[i] * to[i];
+        }
+        const rms = Math.sqrt(sum / ((le - ls) * src.numberOfChannels)) || 1;
+        return { buffer, gain: SAMPLE_RMS / rms, loopStart: (ls - i0) / sr, loopEnd: (le - i0) / sr };
+      });
+    p.catch(() => loops.delete(spec)); // allow a retry on the next tap
+    loops.set(spec, p);
+    return p;
+  }
+
+  function startSample(spec, onReady, onFail) {
+    const ac = audio();
+    const out = ac.createGain();
+    out.gain.value = 0;
+    out.connect(master);
+    let src = null;
+    let stopped = false;
+
+    loadLoop(spec).then((loop) => {
+      if (stopped) return;
+      src = ac.createBufferSource();
+      src.buffer = loop.buffer;
+      src.loop = true;
+      src.loopStart = loop.loopStart;
+      src.loopEnd = loop.loopEnd;
+      src.connect(out);
+      const t = ac.currentTime + 0.02;
+      out.gain.setValueAtTime(0, t);
+      out.gain.linearRampToValueAtTime(spec.level * loop.gain, t + (spec.attack ?? 0.03));
+      src.start(t);
+      onReady();
+    }).catch((err) => {
+      console.error(err);
+      out.disconnect();
+      if (!stopped) onFail();
+    });
+
+    return {
+      stop() {
+        stopped = true;
+        if (!src) { out.disconnect(); return; }
+        const t = ac.currentTime;
+        const release = spec.release ?? 0.08;
+        hold(out.gain, t);
+        out.gain.setTargetAtTime(0, t, release / 5);
+        if (spec.spinDown) {
+          // Slow the recording down as it fades, like the rotor coasting to rest.
+          hold(src.playbackRate, t);
+          src.playbackRate.setTargetAtTime(0.35, t, release / 2);
+        }
+        src.stop(t + release + 0.05);
+        src.onended = () => out.disconnect();
+      },
+    };
+  }
+
   // --- The sirens ----------------------------------------------------------
 
   // Shared "horn loudspeaker" sound for the electronic sirens.
@@ -185,55 +288,23 @@
   const SIRENS = [
     {
       name: 'Air raid',
-      desc: 'Wind-up civil-defence siren',
+      desc: 'Civil-defence siren, St. Paul MN',
       color: '#f0a63a',
       flash: '1.2s',
-      // Two rotors with different port counts give the eerie dual-tone chord.
-      oscs: [
-        { type: 'sawtooth', ratio: 1, gain: 0.45 },
-        { type: 'sawtooth', ratio: 1.2, gain: 0.35 },
-        { type: 'triangle', ratio: 2, gain: 0.1 },
-      ],
-      noise: { ratio: 1.5, Q: 3, gain: 0.7 },
-      filters: [
-        { type: 'highpass', freq: 70 },
-        { type: 'lowpass', freq: 1800, Q: 0.5 },
-      ],
-      level: 0.55,
-      from: 40,
-      attack: 0.6,
+      // Recording winds up from rest, then three ~12 s waver cycles loop.
+      sample: { url: 'audio/air-raid.mp3', start: 2, loopStart: 14.5, loopEnd: 50.5173, fade: 1.5 },
+      level: 1,
+      attack: 0.05,
       release: 4,
       spinDown: true,
-      cycle(p, t) {
-        p.glide(560, t, 1.6);     // wind up and hold at the top
-        p.glide(120, t + 8, 2.8); // coast down, then wind up again
-        return 16;
-      },
     },
     {
       name: 'European hi-lo',
-      desc: 'Two-tone pneumatic horn',
+      desc: 'French Gendarmerie two-tone',
       color: '#3e8bff',
-      flash: '0.7s',
-      // Pairs of slightly detuned horns beat against each other.
-      oscs: [
-        { type: 'sawtooth', ratio: 1, gain: 0.3 },
-        { type: 'sawtooth', ratio: 1.007, gain: 0.25 },
-        { type: 'square', ratio: 0.996, gain: 0.12 },
-      ],
-      drive: 1.5,
-      filters: [
-        { type: 'highpass', freq: 250 },
-        { type: 'peaking', freq: 1400, Q: 1, gain: 4 },
-        { type: 'lowpass', freq: 3200, Q: 0.7 },
-      ],
-      level: 0.45,
-      from: 466,
-      cycle(p, t) {
-        p.glide(466, t, 0.02);        // B flat
-        p.glide(622, t + 0.7, 0.02);  // E flat, a fourth above
-        return 1.4;
-      },
+      flash: '0.55s',
+      sample: { url: 'audio/hi-lo.mp3', start: 0.2, loopStart: 1, loopEnd: 19.4325, fade: 0.15 },
+      level: 1,
     },
     {
       name: 'US fire truck',
@@ -263,17 +334,12 @@
     },
     {
       name: 'Ambulance yelp',
-      desc: 'Fast electronic sweep',
+      desc: 'Whelen electronic yelp',
       color: '#ffd23f',
-      flash: '0.16s',
-      ...speaker,
-      level: 0.35,
-      from: 650,
-      cycle(p, t) {
-        p.lin(1500, t + 0.17);
-        p.lin(650, t + 0.33);
-        return 0.33;
-      },
+      flash: '0.166s',
+      // The yelp section of a wail/yelp/piercer demo: seven 0.332 s sweeps.
+      sample: { url: 'audio/whelen.mp3', start: 5.28, loopStart: 5.34, loopEnd: 7.6641, fade: 0.06 },
+      level: 1,
     },
     {
       name: 'Police wail',
@@ -319,10 +385,17 @@
   const board = document.getElementById('board');
   const playing = new Map(); // index -> voice
 
-  function setState(i, on) {
+  const STATE_TEXT = {
+    off: 'Tap to start',
+    loading: 'Loading…',
+    on: 'Playing · tap to stop',
+    failed: 'Couldn’t load · tap to retry',
+  };
+
+  function setState(i, state) {
     const btn = buttons[i];
-    btn.setAttribute('aria-pressed', String(on));
-    btn.querySelector('.state').textContent = on ? 'Playing · tap to stop' : 'Tap to start';
+    btn.setAttribute('aria-pressed', String(state === 'on' || state === 'loading'));
+    btn.querySelector('.state').textContent = STATE_TEXT[state];
   }
 
   function toggle(i) {
@@ -330,17 +403,29 @@
     if (voice) {
       voice.stop();
       playing.delete(i);
-      setState(i, false);
+      setState(i, 'off');
+      return;
+    }
+    const spec = SIRENS[i];
+    if (spec.sample) {
+      let v = null;
+      setState(i, 'loading');
+      v = startSample(
+        spec,
+        () => { if (playing.get(i) === v) setState(i, 'on'); },
+        () => { if (playing.get(i) === v) { playing.delete(i); setState(i, 'failed'); } },
+      );
+      playing.set(i, v);
     } else {
-      playing.set(i, startVoice(SIRENS[i]));
-      setState(i, true);
+      playing.set(i, startVoice(spec));
+      setState(i, 'on');
     }
   }
 
   function stopAll() {
     for (const [i, voice] of playing) {
       voice.stop();
-      setState(i, false);
+      setState(i, 'off');
     }
     playing.clear();
   }
@@ -364,6 +449,9 @@
   });
 
   document.getElementById('stopAll').addEventListener('click', stopAll);
+
+  // Start downloading recordings now so the first tap plays without a wait.
+  for (const s of SIRENS) if (s.sample) download(s.sample.url).catch(() => {});
 
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.target === volumeInput) return;

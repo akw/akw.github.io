@@ -136,3 +136,4 @@ footer {
 #stopAll:active { transform: scale(0.97); }
 
 .hint { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 0.8rem; }
+.hint a { color: inherit; }
